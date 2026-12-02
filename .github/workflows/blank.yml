@@ -1,0 +1,63 @@
+name: Build APK
+
+on:
+  push:
+    paths:
+      - '**.zip'
+      - '.github/workflows/build.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Extract ZIP (jika ada) dan cari project
+        run: |
+          set -e
+          ZIP=$(ls -t *.zip 2>/dev/null | head -n1 || true)
+          mkdir -p /tmp/proj
+          if [ -n "$ZIP" ]; then
+            echo "Ekstrak $ZIP"
+            unzip -q -o "$ZIP" -d /tmp/proj
+          else
+            echo "Tidak ada ZIP, pakai isi repo"
+            cp -r . /tmp/proj/
+          fi
+          SETTINGS=$(find /tmp/proj -name settings.gradle.kts -not -path '*/.git/*' | head -n1)
+          if [ -z "$SETTINGS" ]; then echo "settings.gradle.kts tidak ditemukan"; exit 1; fi
+          echo "PROJECT_DIR=$(dirname "$SETTINGS")" >> "$GITHUB_ENV"
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.7'
+
+      - name: Build debug APK
+        working-directory: ${{ env.PROJECT_DIR }}
+        run: gradle assembleDebug --no-daemon
+
+      - name: Siapkan APK
+        run: |
+          mkdir -p /tmp/out
+          cp "$PROJECT_DIR"/app/build/outputs/apk/debug/*.apk /tmp/out/KamusNotif.apk
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: KamusNotif-apk
+          path: /tmp/out/KamusNotif.apk
+
+      - name: Release (unduh APK langsung)
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: build-${{ github.run_number }}
+          name: Kamus Notif build ${{ github.run_number }}
+          files: /tmp/out/KamusNotif.apk
