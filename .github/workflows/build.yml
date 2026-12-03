@@ -1,10 +1,11 @@
 name: Extract ZIP dan Build APK
 
 # Cara pakai:
-# 1. Upload ZIP ke root repo (zip pertama = project lengkap, zip berikutnya boleh hanya file yang berubah).
-# 2. Workflow mengekstrak ZIP, menimpa hanya file yang ada di ZIP, commit hasilnya ke repo
-#    (jadi source code terlihat di GitHub), menghapus ZIP-nya, lalu build APK.
-# 3. APK ada di tab Releases dan di Artifacts run ini.
+# - Upload satu atau beberapa ZIP sekaligus ke root repo.
+# - ZIP project lengkap (yang berisi settings.gradle.kts) diekstrak PERTAMA,
+#   lalu ZIP update (file yang berubah saja) diekstrak sesudahnya dan MENIMPA file yang sama.
+# - Semua ZIP dihapus dari repo setelah diekstrak; yang tersisa hanya source code.
+# - Lalu APK dibuild dan dipasang di tab Releases.
 
 on:
   push:
@@ -24,6 +25,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.ref_name }}
 
       - name: Ekstrak ZIP, timpa file yang perlu saja, commit
         run: |
@@ -35,7 +38,20 @@ jobs:
             exit 0
           fi
 
+          # Urutan: ZIP project lengkap dulu, ZIP update sesudahnya (masing-masing urut nama).
+          full=()
+          upd=()
           for z in "${zips[@]}"; do
+            if unzip -Z1 "$z" | grep -Eq '(^|/)settings\.gradle\.kts$'; then
+              full+=("$z")
+            else
+              upd+=("$z")
+            fi
+          done
+          ordered=("${full[@]}" "${upd[@]}")
+          echo "Urutan ekstrak: ${ordered[*]}"
+
+          for z in "${ordered[@]}"; do
             echo "== Ekstrak: $z"
             tmp=$(mktemp -d)
             unzip -q -o "$z" -d "$tmp"
@@ -61,6 +77,8 @@ jobs:
             cp -a "$src"/. ./
             rm -f -- "$z"
           done
+
+          if ls *.zip >/dev/null 2>&1; then echo "Masih ada ZIP tersisa"; exit 1; fi
 
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
