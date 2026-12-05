@@ -18,14 +18,44 @@ Di app, tekan "Jadikan asisten default" lalu pilih Kamus sebagai Aplikasi asiste
 Geser dari pojok kiri/kanan bawah (navigasi gestur) akan membuka kolom ketik.
 Di sebagian HP, opsinya ada di Pengaturan → Aplikasi default → Asisten.
 
-## Mode kamus (di app)
+## Sorot teks lalu ketuk tile
+
+Sorot teks di app mana saja, lalu ketuk tile Kamus (atau geser dari pojok bawah). Teks yang disorot
+langsung diterjemahkan. Ini butuh Kamus dipilih sebagai asisten digital default (pengaturan di app).
+Kalau app tidak membagikan teks sorotan, pakai Copy dulu: teks tersalin yang baru dan pendek juga
+langsung diterjemahkan. Kalau tidak ada keduanya, kolom ketik yang muncul.
+
+## Kata saya, ML Kit
+
+Tab "Kata saya": daftar kata yang pernah diterjemahkan, tombol × per kata, ekspor Excel (.xlsx).
+Tab "ML Kit": unduh/hapus model Inggris dan Indonesia untuk terjemahan offline di perangkat.
+
+## Terjemahan langsung dari teks tersalin
+
+Pilih kata di app mana saja → Copy → ketuk tile Kamus atau geser dari pojok bawah.
+Kalau teks tersalin tidak lebih dari batas kata (bawaan 3, bisa diatur), langsung diterjemahkan
+tanpa membuka keyboard. Fitur ini bisa dimatikan di pengaturan.
+
+## Tab di app
+
+- **Pengaturan**: tile, asisten, teks tersalin, riwayat, mode, tampilan toast.
+- **Kata saya**: daftar kata yang pernah disalin/diterjemahkan, tombol × per entri, hapus semua, ekspor Excel (.xlsx).
+- **ML Kit**: unduh/hapus model Inggris dan Indonesia, on/off, hanya Wi-Fi.
+- **Tes sumber**: bandingkan Gidic, Google, MyMemory, ML Kit untuk satu kata (hasil dan kecepatan).
+
+## Mode kamus
 
 1. Offline saja (Gidic)
-2. Online saja, 3 lapis tanpa API key: Google Translate → MyMemory → Microsoft Edge Translator (urutan bisa diganti)
-3. Gabungan: offline dulu, kalau tidak ketemu lanjut ke lapis online
+2. Online saja (Google → MyMemory). Kalau gagal dan opsi cadangan aktif: ML Kit, lalu Gidic.
+3. Gabungan: Gidic → online → ML Kit
+4. ML Kit saja (di perangkat, setelah model diunduh)
 
-Hasil online bisa digarisbawahi dan diberi keterangan sumber ("via Google"). Tab "Tes sumber"
-membandingkan kecepatan dan hasil semua sumber untuk satu kata.
+## Sorot teks lalu ketuk tile
+
+Sorot teks di app mana saja, lalu ketuk tile Kamus (atau geser dari pojok bawah). Teks yang disorot
+langsung diterjemahkan. Ini butuh Kamus dipilih sebagai asisten digital default (pengaturan di app).
+Kalau app tidak membagikan teks sorotan, pakai Copy dulu: teks tersalin yang baru dan pendek juga
+langsung diterjemahkan. Kalau tidak ada keduanya, kolom ketik yang muncul.
 
 ## Data kamus
 

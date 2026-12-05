@@ -1,5 +1,6 @@
 package com.kamus.notif
 
+import android.content.Context
 import android.text.Html
 import org.json.JSONArray
 import org.json.JSONObject
@@ -48,14 +49,14 @@ object Net {
 }
 
 /**
- * Tiga sumber online tanpa API key, dipakai berlapis:
- * 0 = Google Translate (translate_a/single, client=gtx)
- * 1 = MyMemory
- * 2 = Microsoft Edge Translator
+ * Tiga lapis terjemahan:
+ * 0 = Google Translate (translate_a/single, client=gtx)  - online, tanpa key
+ * 1 = MyMemory                                           - online, tanpa key
+ * 2 = Google ML Kit (di perangkat)                       - offline setelah model diunduh
  * `from` = "en" / "id" / null (otomatis).
  */
 object Online {
-    val names = listOf("Google", "MyMemory", "Microsoft")
+    val names = listOf("Google", "MyMemory", "ML Kit")
 
     val orders = listOf(
         intArrayOf(0, 1, 2), intArrayOf(0, 2, 1), intArrayOf(1, 0, 2),
@@ -65,20 +66,22 @@ object Online {
     fun orderLabels(): Array<String> =
         orders.map { o -> o.joinToString(" → ") { names[it] } }.toTypedArray()
 
-    fun translate(id: Int, q: String, from: String?): String = when (id) {
+    fun translate(ctx: Context, id: Int, q: String, from: String?): String = when (id) {
         0 -> google(q, from)
         1 -> myMemory(q, from)
-        else -> microsoft(q, from)
+        else -> MlKit.translate(ctx, q, from)
     }
 
-    /** Coba sumber satu per satu sesuai urutan sampai ada hasil. */
-    fun layered(q: String, from: String?, order: IntArray): OnlineResult {
+    /** Coba lapis satu per satu sesuai urutan sampai ada hasil. */
+    fun layered(ctx: Context, q: String, from: String?, order: IntArray, withMl: Boolean = true): OnlineResult {
+        val mlOn = withMl && Prefs.load(ctx).mlEnabled
         val errors = ArrayList<String>()
         var fallback: OnlineResult? = null
         for (id in order) {
+            if (id == 2 && !mlOn) continue
             val t0 = System.nanoTime()
             try {
-                val t = translate(id, q, from).trim()
+                val t = translate(ctx, id, q, from).trim()
                 val ms = (System.nanoTime() - t0) / 1_000_000
                 if (t.isEmpty()) {
                     errors.add("${names[id]}: kosong")
@@ -88,13 +91,13 @@ object Online {
                 if (!t.equals(q.trim(), ignoreCase = true)) return r
                 if (fallback == null) fallback = r
             } catch (e: Exception) {
-                errors.add("${names[id]}: ${e.message?.take(60)}")
+                errors.add("${names[id]}: ${e.message?.take(70)}")
             }
         }
         return fallback ?: throw Exception(errors.joinToString("; "))
     }
 
-    // ---------- 1. Google ----------
+    // ---------- Google ----------
 
     private fun googleCall(q: String, from: String?, to: String): Pair<String, String> {
         val url = "https://translate.googleapis.com/translate_a/single?client=gtx" +
@@ -109,12 +112,16 @@ object Online {
 
     private fun google(q: String, from: String?): String {
         val to = if (from == "id") "en" else "id"
-        var r = googleCall(q, from, to)
+        var r = try {
+            googleCall(q, from, to)
+        } catch (e: java.io.IOException) {
+            googleCall(q, from, to) // ulangi sekali kalau jaringan sempat putus
+        }
         if (from == null && r.second == "id") r = googleCall(q, null, "en")
         return r.first
     }
 
-    // ---------- 2. MyMemory ----------
+    // ---------- MyMemory ----------
 
     private fun myMemoryCall(q: String, pair: String): String {
         val url = "https://api.mymemory.translated.net/get?q=${Net.enc(q)}&langpair=${Net.enc(pair)}"
@@ -134,53 +141,5 @@ object Online {
         var t = myMemoryCall(q, pair)
         if (from == null && t.equals(q.trim(), ignoreCase = true)) t = myMemoryCall(q, "Autodetect|en")
         return t
-    }
-
-    // ---------- 3. Microsoft Edge Translator ----------
-
-    private var msTokenValue: String? = null
-    private var msTokenAt = 0L
-
-    private fun msToken(force: Boolean): String {
-        val now = System.currentTimeMillis()
-        val cached = msTokenValue
-        if (!force && cached != null && now - msTokenAt < 8 * 60_000L) return cached
-        val t = Net.request("https://edge.microsoft.com/translate/auth").trim()
-        msTokenValue = t
-        msTokenAt = now
-        return t
-    }
-
-    private fun msCall(q: String, to: String, from: String?, retry: Boolean): Pair<String, String> {
-        val url = "https://api-edge.cognitive.microsofttranslator.com/translate?api-version=3.0&to=$to" +
-                (if (from != null) "&from=$from" else "")
-        val body = JSONArray().put(JSONObject().put("Text", q)).toString()
-        try {
-            val resp = Net.request(
-                url, "POST",
-                mapOf(
-                    "Authorization" to "Bearer ${msToken(false)}",
-                    "Content-Type" to "application/json"
-                ),
-                body
-            )
-            val o = JSONArray(resp).getJSONObject(0)
-            val det = o.optJSONObject("detectedLanguage")?.optString("language", "") ?: ""
-            val t = o.getJSONArray("translations").getJSONObject(0).getString("text")
-            return t to det
-        } catch (e: HttpException) {
-            if (e.code == 401 && retry) {
-                msToken(true)
-                return msCall(q, to, from, false)
-            }
-            throw e
-        }
-    }
-
-    private fun microsoft(q: String, from: String?): String {
-        val to = if (from == "id") "en" else "id"
-        var r = msCall(q, to, from, true)
-        if (from == null && r.second == "id") r = msCall(q, "en", null, true)
-        return r.first
     }
 }

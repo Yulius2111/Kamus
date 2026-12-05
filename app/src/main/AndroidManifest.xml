@@ -28,7 +28,7 @@
             android:launchMode="singleTask"
             android:taskAffinity=""
             android:theme="@android:style/Theme.Translucent.NoTitleBar"
-            android:windowSoftInputMode="stateVisible|adjustResize" />
+            android:windowSoftInputMode="stateHidden|adjustResize" />
 
         <!-- Tile Quick Settings -->
         <service
@@ -70,5 +70,6 @@
                 android:name="android.speech"
                 android:resource="@xml/recognition_service" />
         </service>
+
     </application>
 </manifest>

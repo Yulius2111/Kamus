@@ -2,45 +2,89 @@ package com.kamus.notif
 
 import android.content.Context
 
-/** Memilih sumber terjemahan sesuai mode: 0 offline, 1 online, 2 gabungan. */
+enum class Origin { TYPED, COPIED }
+
+/**
+ * Mode: 0 Gidic saja, 1 online saja (Google → MyMemory), 2 gabungan (Gidic → online → ML Kit),
+ * 3 ML Kit saja. Di mode 1, kalau online gagal dan "cadangan" aktif -> ML Kit lalu Gidic.
+ */
 object Lookup {
-    fun run(app: Context, q: String) {
+    fun run(app: Context, q: String, origin: Origin = Origin.TYPED) {
         val st = Prefs.load(app)
         val dict = Dict.get(app)
+        val keep = (origin == Origin.COPIED && st.saveCopied) ||
+                (origin == Origin.TYPED && st.saveTyped)
+
+        fun save(meaning: String, source: String) {
+            if (keep) History.add(app, q, meaning, source)
+        }
 
         fun fmtOffline(r: Res) = if (st.showTitle) r.title + "\n" + r.body else r.plain
-        fun online(): OnlineResult =
-            Online.layered(q, dict.detect(q), Online.orders[st.order.coerceIn(0, Online.orders.size - 1)])
+        fun online(withMl: Boolean): OnlineResult = Online.layered(
+            app, q, dict.detect(q),
+            Online.orders[st.order.coerceIn(0, Online.orders.size - 1)], withMl
+        )
 
-        fun showOnline(r: OnlineResult) {
+        fun showResult(r: OnlineResult) {
             var msg = if (st.showTitle) q + "\n" + r.text else r.text
             if (st.showSource) msg += "\nvia ${r.source}"
             Toaster.show(app, msg.take(500), underline = st.underline)
+            save(r.text, r.source)
+        }
+
+        fun showOffline(r: Res) {
+            Toaster.show(app, fmtOffline(r).take(500))
+            if (r.found) save(r.plain, "Gidic")
         }
 
         when (st.mode) {
             1 -> {
                 Toaster.show(app, "Mencari online…")
                 try {
-                    showOnline(online())
+                    showResult(online(false))
                 } catch (e: Exception) {
-                    Toaster.show(app, "Gagal online: ${e.message}".take(300))
+                    if (!st.fallback) {
+                        Toaster.show(app, "Gagal online: ${e.message}".take(300))
+                        return
+                    }
+                    try {
+                        val t = MlKit.translate(app, q, dict.detect(q))
+                        showResult(OnlineResult(t, "ML Kit", 0))
+                    } catch (e2: Exception) {
+                        val r = dict.lookup(q)
+                        if (r.found) {
+                            showOffline(r)
+                        } else {
+                            Toaster.show(
+                                app,
+                                "Gagal. Online: ${e.message?.take(60)}. ML Kit: ${e2.message?.take(60)}".take(300)
+                            )
+                        }
+                    }
                 }
             }
             2 -> {
                 val r = dict.lookup(q)
                 if (r.found) {
-                    Toaster.show(app, fmtOffline(r).take(500))
+                    showOffline(r)
                 } else {
                     Toaster.show(app, "Tidak ada di offline, mencari online…")
                     try {
-                        showOnline(online())
+                        showResult(online(true))
                     } catch (e: Exception) {
                         Toaster.show(app, (fmtOffline(r) + "\n(online gagal: ${e.message})").take(500))
                     }
                 }
             }
-            else -> Toaster.show(app, fmtOffline(dict.lookup(q)).take(500))
+            3 -> {
+                try {
+                    val t = MlKit.translate(app, q, dict.detect(q))
+                    showResult(OnlineResult(t, "ML Kit", 0))
+                } catch (e: Exception) {
+                    Toaster.show(app, "Gagal: ${e.message}".take(300))
+                }
+            }
+            else -> showOffline(dict.lookup(q))
         }
     }
 }

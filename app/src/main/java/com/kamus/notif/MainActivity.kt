@@ -1,6 +1,7 @@
 package com.kamus.notif
 
 import android.app.Activity
+import android.app.AlertDialog
 import android.app.StatusBarManager
 import android.content.ComponentName
 import android.content.Intent
@@ -15,31 +16,42 @@ import android.provider.Settings
 import android.text.Editable
 import android.text.InputFilter
 import android.text.TextWatcher
+import android.view.Gravity
 import android.view.View
 import android.widget.AdapterView
 import android.widget.ArrayAdapter
 import android.widget.Button
 import android.widget.EditText
+import android.widget.HorizontalScrollView
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.SeekBar
 import android.widget.Spinner
 import android.widget.Switch
 import android.widget.TextView
+import android.widget.Toast
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 
-/** Layar pengaturan (tab 1) dan tes perbandingan sumber (tab 2). */
+/** Tab: Pengaturan, Kata saya, ML Kit, Tes sumber. */
 class MainActivity : Activity() {
 
     private lateinit var st: Prefs.Style
     private lateinit var status: TextView
     private lateinit var assistStatus: TextView
     private lateinit var target: LinearLayout
-    private lateinit var settingsBox: LinearLayout
-    private lateinit var testBox: LinearLayout
+    private lateinit var boxes: List<LinearLayout>
     private lateinit var testInput: EditText
+    private lateinit var wordsCount: TextView
+    private lateinit var wordsList: LinearLayout
+    private lateinit var mlStatus: TextView
+    private var currentTab = 0
 
     private val rows = ArrayList<TextView>()
-    private val sourceNames = listOf("Offline (Gidic)", "Google", "MyMemory", "Microsoft")
+    private val sourceNames = listOf("Offline (Gidic)", "Google", "MyMemory", "ML Kit (di perangkat)")
+
+    private val reqExport = 77
 
     private fun dp(v: Int) = (v * resources.displayMetrics.density).toInt()
 
@@ -58,43 +70,49 @@ class MainActivity : Activity() {
         }
         setContentView(ScrollView(this).apply { addView(page) })
 
-        val tabs = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-        val bSet = Button(this).apply { text = "Pengaturan"; isAllCaps = false }
-        val bTest = Button(this).apply { text = "Tes sumber"; isAllCaps = false }
-        tabs.addView(bSet, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
-        tabs.addView(bTest, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
-        page.addView(tabs)
+        val tabNames = listOf("Pengaturan", "Kata saya", "ML Kit", "Tes sumber")
+        val tabRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        page.addView(HorizontalScrollView(this).apply { addView(tabRow) })
 
-        settingsBox = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        testBox = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            visibility = View.GONE
+        val b0 = newBox()
+        val b1 = newBox()
+        val b2 = newBox()
+        val b3 = newBox()
+        boxes = listOf(b0, b1, b2, b3)
+        for ((i, n) in tabNames.withIndex()) {
+            tabRow.addView(Button(this).apply {
+                text = n
+                isAllCaps = false
+                setOnClickListener { showTab(i) }
+            })
         }
-        page.addView(settingsBox)
-        page.addView(testBox)
+        for (b in boxes) page.addView(b)
 
-        bSet.setOnClickListener {
-            settingsBox.visibility = View.VISIBLE
-            testBox.visibility = View.GONE
-        }
-        bTest.setOnClickListener {
-            settingsBox.visibility = View.GONE
-            testBox.visibility = View.VISIBLE
-        }
-
-        target = settingsBox
-        buildSettings()
-        target = testBox
-        buildTest()
+        target = b0; buildSettings()
+        target = b1; buildWords()
+        target = b2; buildMl()
+        target = b3; buildTest()
+        showTab(0)
     }
 
-    // ================= TAB PENGATURAN =================
+    private fun newBox() = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+
+    private fun showTab(i: Int) {
+        currentTab = i
+        for ((j, b) in boxes.withIndex()) b.visibility = if (j == i) View.VISIBLE else View.GONE
+        if (i == 1) refreshWords()
+        if (i == 2) refreshMl()
+    }
+
+    // ================= TAB 1: PENGATURAN =================
 
     private fun buildSettings() {
         header("Kamus Notif")
         text(
             "Buka panel Quick Settings, tekan ikon pensil/Edit, lalu tarik tile \"Kamus\" ke panel. " +
-                    "Ketuk tile itu untuk mencari kata."
+                    "Sorot teks di app mana saja lalu ketuk tile: langsung diterjemahkan (Kamus harus jadi " +
+                    "asisten default, lihat di bawah). Tanpa sorotan, tile memakai teks tersalin atau " +
+                    "membuka kolom ketik."
         )
 
         status = text("")
@@ -114,27 +132,58 @@ class MainActivity : Activity() {
         )
         button("Jadikan asisten default") { openAssistSettings() }
 
+        header("Terjemahan langsung (tanpa keyboard)")
+        text(
+            "Urutan saat tile diketuk atau gestur pojok digeser: (1) teks yang sedang disorot, dibaca lewat " +
+                    "asisten default (tergantung app; sebagian app tidak membagikannya), (2) teks tersalin yang " +
+                    "baru, (3) kolom ketik. Sorotan diterjemahkan berapa pun jumlah katanya; batas kata di bawah " +
+                    "hanya untuk teks tersalin."
+        )
+        switch("Terjemahkan teks tersalin/terpilih langsung", st.clipEnabled) {
+            update(st.copy(clipEnabled = it))
+        }
+        seek("Maksimal jumlah kata", 1, 10, st.clipMaxWords, { "$it kata" }) {
+            update(st.copy(clipMaxWords = it))
+        }
+        seek("Teks tersalin dianggap baru jika disalin dalam", 10, 600, st.clipMaxAgeSec, { "$it detik" }) {
+            update(st.copy(clipMaxAgeSec = it))
+        }
+        text(
+            "Pilih kata di app mana saja, tekan Copy, lalu ketuk tile Kamus atau geser dari pojok bawah. " +
+                    "Kalau teks tersalin tidak lebih dari batas kata di atas, langsung diterjemahkan tanpa " +
+                    "membuka keyboard."
+        )
+
+        header("Kata saya (riwayat)")
+        switch("Simpan kata dari teks tersalin/terpilih", st.saveCopied) { update(st.copy(saveCopied = it)) }
+        switch("Simpan juga kata yang diketik", st.saveTyped) { update(st.copy(saveTyped = it)) }
+        text("Daftar dan ekspor Excel ada di tab \"Kata saya\".")
+
         header("Sumber terjemahan")
         spinner(
             "Mode kamus",
             arrayOf(
                 "1. Offline saja (Gidic)",
-                "2. Online saja (berlapis)",
-                "3. Gabungan: offline dulu, kalau tidak ada lanjut online"
+                "2. Online saja (Google → MyMemory)",
+                "3. Gabungan: Gidic dulu, kalau tidak ada lanjut online, lalu ML Kit",
+                "4. ML Kit saja (di perangkat, butuh model terunduh)"
             ),
             st.mode
         ) { update(st.copy(mode = it)) }
-        spinner("Urutan lapis online", Online.orderLabels(), st.order) {
+        spinner("Urutan lapis (dipakai di mode 3)", Online.orderLabels(), st.order) {
             update(st.copy(order = it))
         }
-        switch("Garis bawah untuk hasil online", st.underline) { update(st.copy(underline = it)) }
-        switch("Tampilkan keterangan sumber online (via Google dst.)", st.showSource) {
+        switch("Kalau online gagal, otomatis pakai ML Kit lalu Gidic (mode 2)", st.fallback) {
+            update(st.copy(fallback = it))
+        }
+        switch("Garis bawah untuk hasil non-Gidic", st.underline) { update(st.copy(underline = it)) }
+        switch("Tampilkan keterangan sumber (via Google dst.)", st.showSource) {
             update(st.copy(showSource = it))
         }
         text(
-            "Lapis online tanpa API key: Google Translate, MyMemory, Microsoft Edge Translator. " +
-                    "Kalau lapis pertama gagal atau tidak menerjemahkan, lanjut ke lapis berikutnya. " +
-                    "Pakai tab \"Tes sumber\" untuk membandingkan kecepatan dan hasilnya."
+            "Lapis: Google Translate dan MyMemory (online, tanpa API key) serta Google ML Kit (di perangkat). " +
+                    "Kalau satu lapis gagal atau tidak menerjemahkan, lanjut ke lapis berikutnya. " +
+                    "Kelola model ML Kit di tab \"ML Kit\", bandingkan sumber di tab \"Tes sumber\"."
         )
 
         header("Tampilan toast")
@@ -190,13 +239,165 @@ class MainActivity : Activity() {
         }
     }
 
-    // ================= TAB TES =================
+    // ================= TAB 2: KATA SAYA =================
+
+    private fun buildWords() {
+        header("Kata saya")
+        wordsCount = text("")
+        button("Ekspor ke Excel (.xlsx)") { exportXlsx() }
+        button("Hapus semua") {
+            AlertDialog.Builder(this)
+                .setMessage("Hapus semua kata tersimpan?")
+                .setPositiveButton("Hapus") { _, _ ->
+                    History.clear(this)
+                    refreshWords()
+                }
+                .setNegativeButton("Batal", null)
+                .show()
+        }
+        wordsList = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        target.addView(wordsList)
+    }
+
+    private fun refreshWords() {
+        val list = History.load(this)
+        val shown = list.take(300)
+        wordsCount.text = "${list.size} kata tersimpan" +
+                (if (list.size > shown.size) " (menampilkan ${shown.size} terbaru, ekspor memuat semuanya)" else "")
+        wordsList.removeAllViews()
+        val fmt = SimpleDateFormat("dd MMM yyyy HH:mm", Locale.getDefault())
+        for (e in shown) {
+            val row = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                setPadding(0, dp(6), 0, dp(6))
+            }
+            val tv = TextView(this).apply {
+                text = "${e.word} → ${e.meaning}\n${e.source} · ${e.count}× · ${fmt.format(Date(e.ts))}"
+                textSize = 15f
+            }
+            row.addView(tv, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+            val del = Button(this).apply {
+                text = "×"
+                textSize = 18f
+                minWidth = 0
+                minimumWidth = 0
+                setPadding(0, 0, 0, 0)
+                setOnClickListener {
+                    History.remove(this@MainActivity, e.word)
+                    refreshWords()
+                }
+            }
+            row.addView(del, LinearLayout.LayoutParams(dp(48), dp(48)))
+            wordsList.addView(row)
+        }
+    }
+
+    private fun exportXlsx() {
+        if (History.load(this).isEmpty()) {
+            Toast.makeText(this, "Belum ada kata tersimpan", Toast.LENGTH_SHORT).show()
+            return
+        }
+        val i = Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
+            addCategory(Intent.CATEGORY_OPENABLE)
+            type = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+            putExtra(Intent.EXTRA_TITLE, "kamus-saya.xlsx")
+        }
+        startActivityForResult(i, reqExport)
+    }
+
+    @Suppress("DEPRECATION", "OVERRIDE_DEPRECATION")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode != reqExport || resultCode != RESULT_OK) return
+        val uri = data?.data ?: return
+        try {
+            val fmt = SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.getDefault())
+            val rows = ArrayList<List<Any>>()
+            rows.add(listOf("Kata", "Arti", "Sumber", "Jumlah dicari", "Terakhir"))
+            for (e in History.load(this)) {
+                rows.add(listOf(e.word, e.meaning, e.source, e.count, fmt.format(Date(e.ts))))
+            }
+            val bytes = Xlsx.build("Kata saya", rows)
+            contentResolver.openOutputStream(uri)?.use { it.write(bytes) }
+            Toast.makeText(this, "Tersimpan: ${rows.size - 1} kata", Toast.LENGTH_LONG).show()
+        } catch (e: Exception) {
+            Toast.makeText(this, "Gagal ekspor: ${e.message}", Toast.LENGTH_LONG).show()
+        }
+    }
+
+    // ================= TAB 3: ML KIT =================
+
+    private fun buildMl() {
+        header("Google ML Kit Translate")
+        text(
+            "Terjemahan di perangkat (offline) Inggris ↔ Indonesia. Model diunduh sekali (puluhan MB " +
+                    "per bahasa), setelah itu bisa dipakai tanpa internet. ML Kit jadi lapis ke-3 di mode " +
+                    "berlapis, atau dipakai sendiri di mode \"ML Kit saja\"."
+        )
+        switch("Aktifkan ML Kit", st.mlEnabled) { update(st.copy(mlEnabled = it)) }
+        switch("Unduh model hanya lewat Wi-Fi", st.mlWifiOnly) { update(st.copy(mlWifiOnly = it)) }
+
+        mlStatus = text("")
+        button("Unduh model Inggris + Indonesia") { downloadModels() }
+        button("Hapus model Indonesia") { deleteModel(MlKit.ID) }
+        button("Hapus model Inggris") { deleteModel(MlKit.EN) }
+        button("Cek status") { refreshMl() }
+    }
+
+    private fun refreshMl() {
+        val res = arrayOf("memeriksa…", "memeriksa…")
+        fun render() {
+            mlStatus.text = "Model Inggris: ${res[0]}\nModel Indonesia: ${res[1]}"
+        }
+        render()
+        MlKit.isDownloaded(MlKit.EN) {
+            res[0] = if (it) "✓ terunduh" else "✗ belum diunduh"
+            render()
+        }
+        MlKit.isDownloaded(MlKit.ID) {
+            res[1] = if (it) "✓ terunduh" else "✗ belum diunduh"
+            render()
+        }
+    }
+
+    private fun downloadModels() {
+        mlStatus.text = "Mengunduh model… (tunggu beberapa saat, jangan tutup app)"
+        var pending = 2
+        var err: String? = null
+        for (lang in listOf(MlKit.EN, MlKit.ID)) {
+            MlKit.download(lang, st.mlWifiOnly) { e ->
+                if (e != null) err = e
+                pending--
+                if (pending == 0) {
+                    val msg = err
+                    if (msg == null) {
+                        refreshMl()
+                    } else {
+                        mlStatus.text = "Gagal mengunduh: $msg"
+                    }
+                }
+            }
+        }
+    }
+
+    private fun deleteModel(lang: String) {
+        MlKit.delete(lang) { e ->
+            if (e == null) {
+                refreshMl()
+            } else {
+                mlStatus.text = "Gagal menghapus: $e"
+            }
+        }
+    }
+
+    // ================= TAB 4: TES SUMBER =================
 
     private fun buildTest() {
         header("Tes sumber terjemahan")
         text(
             "Ketik satu kata atau kalimat, lalu bandingkan hasil dan kecepatan semua sumber. " +
-                    "Waktu Offline pada tes pertama sudah termasuk memuat kamus."
+                    "Waktu pertama Offline sudah termasuk memuat kamus; ML Kit butuh model terunduh."
         )
         testInput = EditText(this).apply {
             hint = "mis. search atau mencari"
@@ -209,7 +410,7 @@ class MainActivity : Activity() {
             val q = testInput.text.toString().trim()
             if (q.isNotEmpty()) {
                 val app = applicationContext
-                Thread { Lookup.run(app, q) }.start()
+                Thread { Lookup.run(app, q, Origin.TYPED) }.start()
             }
         }
 
@@ -253,7 +454,7 @@ class MainActivity : Activity() {
                             if (!r.found) throw Exception("tidak ditemukan")
                             r.plain
                         } else {
-                            Online.translate(i - 1, q, from)
+                            Online.translate(app, i - 1, q, from)
                         }
                     } catch (e: Exception) {
                         ok = false
@@ -287,14 +488,15 @@ class MainActivity : Activity() {
     override fun onResume() {
         super.onResume()
         status.text = if (Settings.canDrawOverlays(this))
-            "✓ Izin tampil di atas app lain aktif. Semua pengaturan di bawah berlaku."
+            "✓ Izin tampil di atas app lain aktif. Semua pengaturan toast berlaku."
         else
             "⚠ Izin belum aktif. Toast memakai gaya standar sistem, jadi font, warna, ukuran, " +
-                    "dan lama tampil di bawah belum berlaku. Tekan tombol di bawah lalu aktifkan."
+                    "dan lama tampil belum berlaku. Tekan tombol di bawah lalu aktifkan."
         assistStatus.text = if (isDefaultAssistant())
             "✓ Kamus sudah jadi asisten default."
         else
             "Belum jadi asisten default (Gemini/asisten lain masih aktif)."
+        if (currentTab == 1) refreshWords()
     }
 
     private fun isDefaultAssistant(): Boolean = try {
